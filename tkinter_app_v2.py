@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import json
-import os
 import queue
 import re
-import subprocess
-import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -53,8 +50,6 @@ class GreekRagApp(tk.Tk):
         self.document_name = ""
         self._store: RagStore | None = None
         self._events: queue.Queue[tuple[str, Any]] = queue.Queue()
-        self._update_log_window: tk.Toplevel | None = None
-        self._update_log_text: ScrolledText | None = None
 
         self.path_var = tk.StringVar()
         self.page_number = tk.IntVar(value=1)
@@ -74,21 +69,14 @@ class GreekRagApp(tk.Tk):
         main = ttk.Frame(self, padding=10)
         main.pack(fill="both", expand=True)
 
-        # Header with version info and local library updater
-        header_frame = ttk.Frame(main)
-        header_frame.pack(fill="x", pady=(0, 5))
-        ttk.Label(
-            header_frame,
+        # Header with version info
+        header = ttk.Label(
+            main,
             text=f"Pipeline: {PIPELINE_VERSION} | Portable Edition",
             font=("Segoe UI", 9),
-            foreground="gray",
-        ).pack(side="left")
-        self.update_libs_button = ttk.Button(
-            header_frame,
-            text="Update local libraries",
-            command=self.start_update_libraries,
+            foreground="gray"
         )
-        self.update_libs_button.pack(side="right")
+        header.pack(fill="x", pady=(0, 5))
 
         document_frame = ttk.LabelFrame(main, text="1. Document", padding=8)
         document_frame.pack(fill="x")
@@ -323,27 +311,6 @@ class GreekRagApp(tk.Tk):
                 elif kind == "results":
                     self.search_button.configure(state="normal")
                     self._show_results(payload)
-                elif kind == "lib_log":
-                    self._append_update_log(str(payload))
-                elif kind == "lib_done":
-                    success, code = payload
-                    self.update_libs_button.configure(state="normal")
-                    if success:
-                        self.status_var.set("Local libraries updated. Restart the app to use new versions.")
-                        self._append_update_log("\nDone. Please restart the application to load updated libraries.\n")
-                        messagebox.showinfo(
-                            "Update complete",
-                            "Local libraries in portable_lib were updated successfully.\n"
-                            "Please restart the application for all changes to take effect.",
-                        )
-                    else:
-                        self.status_var.set(f"Library update failed (exit code {code}).")
-                        self._append_update_log(f"\nUpdate failed with exit code {code}.\n")
-                        messagebox.showerror(
-                            "Update failed",
-                            f"Updating local libraries failed (exit code {code}).\n"
-                            "Check the update log window for details.",
-                        )
         except queue.Empty:
             pass
         self.after(100, self._poll_events)
@@ -352,119 +319,6 @@ class GreekRagApp(tk.Tk):
         self.process_button.configure(state="normal")
         self.index_button.configure(state="normal")
         self.search_button.configure(state="normal")
-        self.update_libs_button.configure(state="normal")
-
-    def _open_update_log_window(self) -> None:
-        if self._update_log_window is not None and self._update_log_window.winfo_exists():
-            self._update_log_window.lift()
-            return
-        win = tk.Toplevel(self)
-        win.title("Update Local Libraries (portable_lib)")
-        win.geometry("760x420")
-        text = ScrolledText(win, wrap="word", state="disabled", font=("Consolas", 9))
-        text.pack(fill="both", expand=True, padx=8, pady=8)
-        self._update_log_window = win
-        self._update_log_text = text
-
-    def _append_update_log(self, line: str) -> None:
-        if self._update_log_text is None or not self._update_log_text.winfo_exists():
-            return
-        self._update_log_text.configure(state="normal")
-        self._update_log_text.insert("end", line)
-        self._update_log_text.see("end")
-        self._update_log_text.configure(state="disabled")
-
-    @staticmethod
-    def _collect_local_packages() -> list[str]:
-        packages: list[str] = []
-        seen: set[str] = set()
-
-        def _add(spec: str) -> None:
-            key = re.split(r"[<>=!~;\[]", spec, maxsplit=1)[0].strip().lower()
-            if key and key not in seen:
-                seen.add(key)
-                packages.append(spec.strip())
-
-        req_file = ROOT / "requirements-local.txt"
-        if req_file.is_file():
-            for raw in req_file.read_text(encoding="utf-8", errors="replace").splitlines():
-                line = raw.strip()
-                if line and not line.startswith("#"):
-                    _add(line)
-
-        for extra in (
-            "pypdf>=5.0",
-            "fonttools>=4.0",
-            "overrides>=7.3.1",
-            "pymupdf>=2.3",
-            "pytesseract>=0.3.13",
-            "Pillow",
-            "chromadb>=0.5",
-            "rapidocr-onnxruntime>=1.2.3",
-            "pip",
-        ):
-            _add(extra)
-        return packages
-
-    def start_update_libraries(self) -> None:
-        portable_lib = ROOT / "portable_lib"
-        if not messagebox.askyesno(
-            "Update local libraries",
-            f"This will download and update local Python libraries inside:\n{portable_lib}\n\n"
-            "No administrator rights are required.\n"
-            "Continue?",
-        ):
-            return
-        self.update_libs_button.configure(state="disabled")
-        self.status_var.set("Updating local libraries...")
-        self._open_update_log_window()
-        self._append_update_log(f"Updating libraries in: {portable_lib}\n\n")
-        threading.Thread(target=self._update_libraries_worker, daemon=True).start()
-
-    def _update_libraries_worker(self) -> None:
-        portable_lib = ROOT / "portable_lib"
-        portable_lib.mkdir(parents=True, exist_ok=True)
-        cache_dir = ROOT / ".pip_cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        packages = self._collect_local_packages()
-
-        # Run pip via runpy with portable_lib on sys.path so embedded Python works
-        # without requiring system Python or administrator privileges.
-        runner = (
-            "import sys, runpy; "
-            "lib = sys.argv[1]; "
-            "sys.path.insert(0, lib); "
-            "sys.argv = ['pip', 'install', '--target', lib, '--upgrade', "
-            "'--upgrade-strategy', 'only-if-needed', '--no-warn-script-location'] + sys.argv[2:]; "
-            "runpy.run_module('pip', run_name='__main__')"
-        )
-        cmd = [sys.executable, "-c", runner, str(portable_lib), *packages]
-        env = os.environ.copy()
-        env["PYTHONNOUSERSITE"] = "1"
-        env["PIP_CACHE_DIR"] = str(cache_dir)
-        env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(ROOT),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=creationflags,
-            )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                self._events.put(("lib_log", line))
-            rc = proc.wait()
-            self._events.put(("lib_done", (rc == 0, rc)))
-        except Exception as exc:
-            self._events.put(("lib_log", f"\nError: {exc}\n"))
-            self._events.put(("lib_done", (False, -1)))
 
     def show_page(self) -> None:
         if not self.pages:
