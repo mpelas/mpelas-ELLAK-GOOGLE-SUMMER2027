@@ -1,0 +1,11 @@
+# Install with: python -m pip install --no-deps -r requirements-ocr.txt
+# onnxruntime-directml replaces the CPU onnxruntime package.
+rapidocr-onnxruntime>=1.2.3
+onnxruntime-directml>=1.24
+pyclipper>=1.2.1
+opencv-python-headless>=4.8
+numpy>=1.19.3
+six>=1.15.0
+Shapely>=1.7.1
+PyYAML
+Pillow

@@ -1,0 +1,8 @@
+streamlit>=1.68
+pypdf>=5.0
+chromadb>=0.5
+pytesseract>=0.3.13
+pymupdf>=2.3
+
+# Optional multilingual embeddings:
+# fastembed>=0.3

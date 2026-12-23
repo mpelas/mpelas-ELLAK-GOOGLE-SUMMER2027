@@ -1,0 +1,19 @@
+# Portable runtime & dependencies (downloaded/installed locally)
+python-embed/
+portable_lib/
+.pip_cache/
+.ocr/
+chroma_db/
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment & secrets
+.env
+.env.*
+
+# Logs & temporary files
+*.log
+*.tmp
